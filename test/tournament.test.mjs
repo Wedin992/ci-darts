@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { newMatch, applyTurn, legInfo } from '../js/game.js';
+import { makeSchedule, standings, groupDone, playoffs, nextUp, tourState, slotMatch, settingsFor } from '../js/tournament.js';
+
+const names = ['Kevin', 'Per', 'Fredrik', 'Jesper', 'Sabe', 'Johan'];
+const P = names.map((n) => ({ id: n.toLowerCase(), name: n }));
+const byId = Object.fromEntries(P.map((p) => [p.id, p]));
+
+// ---- schema
+const sched = makeSchedule(P.map((p) => p.id));
+assert.equal(sched.length, 15);
+const pairKeys = new Set(sched.map((g) => [g.a, g.b].sort().join('-')));
+assert.equal(pairKeys.size, 15, 'alla möter alla exakt en gång');
+for (let i = 1; i < sched.length; i++) {
+  const prev = [sched[i - 1].a, sched[i - 1].b];
+  assert.ok(!prev.includes(sched[i].a) && !prev.includes(sched[i].b), 'ingen spelar två matcher i rad');
+}
+
+const t = {
+  id: 'T1', name: 'Test', players: P, schedule: sched,
+  settings: {
+    out: 'straight',
+    group: { mode: 301, legsToWin: 1 },
+    semi: { mode: 301, legsToWin: 2 },
+    final: { mode: 301, legsToWin: 2 },
+    consolation: { mode: 301, legsToWin: 1 },
+  },
+};
+assert.deepEqual(settingsFor(t, 'G3'), t.settings.group);
+assert.deepEqual(settingsFor(t, 'SF2'), t.settings.semi);
+
+// Spela ett leg: vinnaren tar 301 med jämna rundor; förloraren hinner få `loserScore`.
+let created = 0;
+function playMatch(slot, first, second, winner, { loserLeft = 100, legsToWin = 1, mode = 301 } = {}) {
+  let m = newMatch({ mode, outRule: 'straight', legsToWin, teams: [first, second].map((id) => ({ name: byId[id].name, players: [byId[id]] })) });
+  m.tid = t.id; m.tslot = slot; m.created_at = new Date(Date.UTC(2026, 11, 11, 9, 0, created++)).toISOString();
+  while (m.status === 'active') {
+    const info = legInfo(m);
+    const who = info.next.player.id;
+    const rem = info.rem[info.next.team];
+    if (who === winner) {
+      if (rem <= 60) m = applyTurn(m, 'checkout', rem, 1, [rem === 50 ? 'Bull' : 'S' + rem]);
+      else m = applyTurn(m, 'ok', 60, 3, ['S20', 'S20', 'S20']);
+    } else {
+      const need = rem - loserLeft;
+      const s = Math.max(0, Math.min(60, need));
+      m = applyTurn(m, 'ok', s, 3, ['Miss', 'Miss', 'Miss']);
+    }
+  }
+  return m;
+}
+
+// Resultat: Kevin vinner allt, Per förlorar bara mot Kevin, osv. (rangordning efter index)
+// men Sabe slår Jesper så att Jesper/Sabe/Fredrik hamnar lika – testar tie-break.
+const order = ['kevin', 'per', 'fredrik', 'jesper', 'sabe', 'johan'];
+const matches = [];
+for (const g of sched) {
+  let w = order.indexOf(g.a) < order.indexOf(g.b) ? g.a : g.b;
+  if ([g.a, g.b].sort().join() === ['jesper', 'sabe'].sort().join()) w = 'sabe';
+  if ([g.a, g.b].sort().join() === ['fredrik', 'sabe'].sort().join()) w = 'fredrik';
+  assert.ok(nextUp(t, matches), 'det finns en nästa match');
+  matches.push(playMatch(g.slot, g.a, g.b, w, { loserLeft: w === 'kevin' ? 200 : 50 }));
+}
+assert.equal(groupDone(t, matches), true);
+const st = standings(t, matches);
+assert.equal(st[0].id, 'kevin'); assert.equal(st[0].pts, 5);
+assert.equal(st[1].id, 'per');   assert.equal(st[1].pts, 4);
+// Fredrik 3 (slår jesper, sabe, johan), Jesper 2 (johan + ... ), Sabe 2 (jesper, johan) – Jesper/Sabe lika på 2: inbördes → Sabe
+const ids = st.map((r) => r.id);
+assert.equal(ids[2], 'fredrik');
+assert.ok(ids.indexOf('sabe') < ids.indexOf('jesper'), 'inbördes möte avgör mellan två lika');
+assert.equal(ids[5], 'johan');
+// poängdiff: Kevin vann alla med motståndaren kvar på 200 → +1000
+assert.equal(st[0].diff, 1000);
+assert.ok(st[0].avg > 0);
+
+// ---- slutspel
+const po = playoffs(t, matches);
+const sf1 = po.find((p) => p.slot === 'SF1'), sf2 = po.find((p) => p.slot === 'SF2');
+assert.deepEqual([...sf1.players].sort(), [ids[0], ids[3]].sort());
+assert.deepEqual([...sf2.players].sort(), [ids[1], ids[2]].sort());
+const tf = po.find((p) => p.slot === 'TF');
+assert.deepEqual([...tf.players].sort(), [ids[4], ids[5]].sort());
+// den med högst gruppsnitt börjar
+const avg = Object.fromEntries(st.map((r) => [r.id, r.avg]));
+for (const p of [sf1, sf2, tf]) assert.ok(avg[p.players[0]] >= avg[p.players[1]], `${p.slot}: högst snitt börjar`);
+assert.equal(po.find((p) => p.slot === 'F').players, null, 'finalen är inte bestämd än');
+assert.equal(tourState(t, matches).phase, 'playoff');
+assert.equal(nextUp(t, matches).slot, 'SF1');
+
+// spela semifinaler (bäst av 3) – underdogen vinner SF2
+matches.push(playMatch('SF1', sf1.players[0], sf1.players[1], 'kevin', { legsToWin: 2 }));
+assert.equal(slotMatch(t, matches, 'SF1').legs.length, 2, 'bäst av 3: 2–0 ger två legs');
+assert.equal(slotMatch(t, matches, 'SF1').legs[1].starter, 1, 'leg 2 börjar den andra');
+matches.push(playMatch('SF2', sf2.players[0], sf2.players[1], 'fredrik', { legsToWin: 2 }));
+assert.equal(nextUp(t, matches).slot, 'TF');
+matches.push(playMatch('TF', tf.players[0], tf.players[1], tf.players[1]));
+const fin = playoffs(t, matches).find((p) => p.slot === 'F');
+assert.deepEqual([...fin.players].sort(), ['fredrik', 'kevin']);
+assert.equal(fin.players[0], avg.kevin >= avg.fredrik ? 'kevin' : 'fredrik');
+matches.push(playMatch('F', fin.players[0], fin.players[1], 'fredrik', { legsToWin: 2 }));
+assert.deepEqual(tourState(t, matches), { phase: 'finished', champion: 'fredrik' });
+assert.equal(nextUp(t, matches), null);
+
+// ---- 4 spelare: ingen tröstfinal
+const t4 = { ...t, id: 'T4', players: P.slice(0, 4), schedule: makeSchedule(P.slice(0, 4).map((p) => p.id)) };
+assert.equal(t4.schedule.length, 6);
+assert.equal(playoffs(t4, []).some((p) => p.slot === 'TF'), false);
+console.log('turnering OK');

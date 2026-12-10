@@ -410,3 +410,32 @@ b.sp { color: var(--accent); }
 @media (max-width: 759px) { #homebar { margin-left: auto; } }
 #homebar:empty + #reload { margin-left: auto; }
 @media (min-width: 760px) { .top { justify-content: flex-start; } .nav { margin-left: auto; } #homebar, #reload { margin-left: .8rem; } #homebar:empty + #reload { margin-left: .8rem; } }
+
+/* ===== Turnering ===== */
+.tabbar { grid-template-columns: repeat(5, 1fr); }
+.tabbar a { font-size: .7rem; }
+.tourbanner { display: flex; align-items: center; gap: .8rem; text-decoration: none; background: var(--ink); color: var(--cream); border-radius: var(--radius); padding: .8rem 1rem; margin: 0 0 1.2rem; }
+.tourbanner > span { font-size: 1.8rem; }
+.tourbanner:hover { background: var(--accent-dark); color: #fff; }
+.nextup { border: 2px solid var(--accent); margin-top: .8rem; }
+.nextvs { font-family: var(--serif); font-size: clamp(1.5rem, 6vw, 2.1rem); line-height: 1.15; margin-top: .2rem; }
+.nextvs b { color: var(--accent); }
+table.standings td:first-child { width: 2rem; color: var(--muted); }
+table.standings tr.cut td { border-bottom: 2px solid var(--accent); }
+table.standings tr.out td { color: var(--muted); }
+table.standings tr.out td b { color: var(--muted); font-weight: 500; }
+.bracket { display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.bcard { display: grid; gap: .35rem; }
+.bcard.final { border: 2px solid var(--accent); }
+.bp { display: flex; justify-content: space-between; align-items: center; padding: .4rem .6rem; background: var(--cream); border-radius: 2px; font-weight: 600; }
+.bp.won { background: var(--accent); color: #fff; }
+.bp b { font-variant-numeric: tabular-nums; }
+table.sched td { padding: .45rem .4rem; }
+table.sched td:first-child { width: 1.8rem; }
+table.sched tr.done td { color: var(--muted); }
+table.sched tr.done td b { color: var(--ink); }
+.bullbtns { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: 1rem; }
+.bullbtns .btn { min-height: 76px; font-size: 1.2rem; }
+.winbanner.champ { background: linear-gradient(135deg, var(--accent), var(--accent-dark)); padding: 1.6rem 1.2rem; }
+.winbanner.champ h2 { font-size: clamp(1.8rem, 7vw, 2.6rem); }
+code { background: var(--line); padding: .05rem .35rem; border-radius: 2px; font-size: .9em; }

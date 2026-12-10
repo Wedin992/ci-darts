@@ -4,9 +4,10 @@ import {
   checkoutRoutes, currentLeg, effective, uid, specialVisit, replacePlayer, dartFromLabel,
 } from './game.js';
 import { playerStats, matchSummary, matchHits } from './stats.js';
+import { makeSchedule, standings, playoffs, tourState, nextUp, slotMatch, settingsFor, winnerId, STAGES } from './tournament.js';
 
 // Versionsnummer som visas längst ner på startsidan (håll i takt med CACHE i sw.js).
-const VERSION = '15';
+const VERSION = '16';
 
 // ---------- hjälpare ----------
 const $ = (s) => document.querySelector(s);
@@ -27,18 +28,22 @@ function toast(msg) {
 
 const S = {
   homes: null, home: null, // hem (null = databasen saknar hem-stöd än)
-  players: [], matches: [], loaded: false, error: null,
+  players: [], matches: [], tours: [], tsetup: null, loaded: false, error: null,
   setup: null, matchHeat: 'all', trendMetric: 'avg', trendRange: 30, darts: [], mult: 1, locked: false, timer: null, keybuf: '', modal: null, sort: 'wins', modeFilter: null, saving: false,
 };
 
 const playerName = (id, fallback) => S.players.find((p) => p.id === id)?.name ?? fallback ?? '?';
 const getMatch = (id) => S.matches.find((m) => m.id === id);
+// Turneringsmatcher (m.tid) är ett eget läge och räknas inte i vanlig historik och statistik.
+const NM = () => S.matches.filter((m) => !m.tid);
+const getTour = (id) => S.tours?.find((t) => t.id === id);
 
 // ---------- data ----------
 async function refresh({ quiet = false } = {}) {
   try {
-    const [players, matches] = await Promise.all([store.players(S.home), store.matches(S.home)]);
+    const [players, matches, tours] = await Promise.all([store.players(S.home), store.matches(S.home), store.tournaments(S.home)]);
     S.players = players;
+    S.tours = tours;
     // Behåll lokalt nyare version av en match vi håller på att spela in
     const local = new Map(S.matches.map((m) => [m.id, m]));
     S.matches = matches.map((m) => {
@@ -78,7 +83,7 @@ function setHome(id, reload = true) {
   S.home = id;
   try { localStorage.setItem('ci-darts-home', id); } catch {}
   if (!reload) return;
-  S.loaded = false; S.players = []; S.matches = []; S.setup = null;
+  S.loaded = false; S.players = []; S.matches = []; S.tours = []; S.setup = null;
   if (location.hash !== '#/') location.hash = '#/';
   render();
   refresh();
@@ -114,6 +119,7 @@ window.addEventListener('hashchange', () => { S.matchHeat = 'all'; clearTimeout(
 
 const NAV = [
   ['home', 'Start', '◉'],
+  ['turnering', 'Turnering', '🏆'],
   ['historik', 'Historik', '☰'],
   ['spelare', 'Spelare', '♟'],
 ];
@@ -121,11 +127,12 @@ const NAV = [
 // ---------- rendering ----------
 function render() {
   const r = route();
-  const active = r.name === 'ny' || r.name === 'match' ? 'home' : r.name;
+  const rm = r.name === 'match' ? getMatch(r.id) : null;
+  const active = rm?.tid ? 'turnering' : r.name === 'ny' || r.name === 'match' ? 'home' : r.name;
   $('#nav').innerHTML = NAV.map(([k, l]) => `<a href="#/${k === 'home' ? '' : k}" class="${active === k ? 'on' : ''}">${l}</a>`).join('')
     + `<a href="#/ny" class="${r.name === 'ny' ? 'on' : ''}">Ny match</a>`;
   $('#tabbar').innerHTML = [
-    ['', 'Start', '◉', 'home'], ['ny', 'Ny match', '＋', 'ny'], ['historik', 'Historik', '☰', 'historik'], ['spelare', 'Spelare', '♟', 'spelare'],
+    ['', 'Start', '◉', 'home'], ['ny', 'Ny match', '＋', 'ny'], ['turnering', 'Turnering', '🏆', 'turnering'], ['historik', 'Historik', '☰', 'historik'], ['spelare', 'Spelare', '♟', 'spelare'],
   ].map(([h, l, i, k]) => `<a href="#/${h}" class="${active === k || r.name === k ? 'on' : ''}"><b>${i}</b>${l}</a>`).join('');
   const hb = homeBar();
   if (S.hb !== hb) { $('#homebar').innerHTML = hb; S.hb = hb; }
@@ -137,6 +144,9 @@ function render() {
   if (!S.loaded) { app.innerHTML = '<p class="empty">Laddar…</p>'; }
   else if (r.name === 'ny') app.innerHTML = viewSetup();
   else if (r.name === 'match') app.innerHTML = viewMatch(r.id);
+  else if (r.name === 'turnering' && r.id === 'ny') app.innerHTML = viewTourNew();
+  else if (r.name === 'turnering' && r.id) app.innerHTML = viewTour(r.id);
+  else if (r.name === 'turnering') app.innerHTML = viewTours();
   else if (r.name === 'historik') app.innerHTML = viewHistory();
   else if (r.name === 'spelare' && r.id) app.innerHTML = viewPlayer(r.id);
   else if (r.name === 'spelare') app.innerHTML = viewPlayers();
@@ -164,16 +174,17 @@ function matchCard(m) {
 
 // ----- Start -----
 function leaderboard(mode = null) {
-  return S.players.map((p) => ({ p, s: playerStats(p.id, S.matches, mode) }))
+  return S.players.map((p) => ({ p, s: playerStats(p.id, NM(), mode) }))
     .filter((x) => x.s.matches > 0);
 }
 function viewHome() {
-  const active = S.matches.filter((m) => m.status === 'active');
-  const done = S.matches.filter((m) => m.status === 'finished').slice(0, 5);
+  const active = NM().filter((m) => m.status === 'active');
+  const done = NM().filter((m) => m.status === 'finished').slice(0, 5);
   const top = leaderboard().sort((a, b) => b.s.wins - a.s.wins || b.s.avg - a.s.avg).slice(0, 5);
   return `<section class="hero">${S.homes ? `<p class="small muted" style="margin:0 0 .3rem">Hem: <b>${esc(homeName())}</b> · <button class="link" data-act="copyhomelink">Kopiera länk till det här hemmet</button></p>` : ''}<h1>Dags för <i>en match?</i></h1>
     <p class="muted">101, 301 eller 501 – ensam eller i lag. All statistik sparas och är öppen för alla.</p>
     <a class="btn big" href="#/ny">Starta ny match →</a></section>
+  ${(S.tours || []).filter((t) => tourState(t, S.matches).phase !== 'finished').map((t) => `<a class="tourbanner" href="#/turnering/${t.id}"><span>🏆</span><div><b>${esc(t.name)}</b><div class="small">Turneringen pågår – till tabellen och nästa match →</div></div></a>`).join('')}
   <div class="grid c2">
     <section class="stack"><h2>Pågående</h2>
       ${active.length ? active.map(matchCard).join('') : '<div class="card empty">Inga pågående matcher.</div>'}
@@ -378,9 +389,9 @@ function viewMatch(id) {
   const hint = r.state === 'open' ? hintHtml(m, r.left, 3 - S.darts.length) : '<div class="hint empty-hint"></div>';
   const nums = Array.from({ length: 20 }, (_, i) => i + 1).concat(25);
   const lock = S.locked ? 'disabled' : '';
-  return `<div class="gtop"><a class="back" href="#/" aria-label="Till startsidan">‹</a>
-      <span class="gmeta">${modeLabel(m)} · Leg ${m.legs.length}</span>
-      <button class="btn ghost sm" data-act="editplayers" aria-label="Byt spelare i matchen" title="Byt spelare">✎</button>
+  return `<div class="gtop"><a class="back" href="${m.tid ? `#/turnering/${m.tid}` : '#/'}" aria-label="Tillbaka">‹</a>
+      <span class="gmeta">${m.tid ? `${esc(stageName(m.tslot))} · ` : ''}${modeLabel(m)} · Leg ${m.legs.length}</span>
+      ${m.tid ? '' : '<button class="btn ghost sm" data-act="editplayers" aria-label="Byt spelare i matchen" title="Byt spelare">✎</button>'}
       <button class="btn ghost sm" data-act="abort" data-id="${m.id}">Avbryt</button></div>
     <div class="gamegrid">
       <div class="gboards">${rows}</div>
@@ -445,20 +456,20 @@ function moller() {
 }
 // Stor animation när någon får tröja eller byxa.
 function celebrate(kind, who) {
-  const tro = kind === 'tröja';
+  const [emoji, title, extra] = { 'tröja': ['👕', 'TRÖJA!', '20 · 5 · 1'], byxa: ['👖', 'BYXA!', '19 · 7 · 3'], champ: ['🏆', 'MÄSTARE!', ''] }[kind];
   document.getElementById('celebrate')?.remove();
   const el = document.createElement('div');
   el.id = 'celebrate';
   el.setAttribute('role', 'alert');
   const colors = ['#ea4a1f', '#f2b12c', '#e8741c', '#692012', '#faf5ee', '#1f7a4d'];
   const bits = Array.from({ length: 46 }, () => `<i style="left:${Math.random() * 100}%;background:${colors[Math.floor(Math.random() * colors.length)]};animation-delay:${(Math.random() * 0.9).toFixed(2)}s;animation-duration:${(2 + Math.random() * 1.6).toFixed(2)}s;transform:rotate(${Math.floor(Math.random() * 360)}deg)"></i>`).join('');
-  el.innerHTML = `<div class="confetti">${bits}</div><div class="cel-card"><div class="cel-emoji">${tro ? '👕' : '👖'}</div>
-    <div class="cel-title">${tro ? 'TRÖJA!' : 'BYXA!'}</div>
-    <div class="cel-sub">${esc(who)} – ${tro ? '20 · 5 · 1' : '19 · 7 · 3'}</div></div>`;
+  el.innerHTML = `<div class="confetti">${bits}</div><div class="cel-card"><div class="cel-emoji">${emoji}</div>
+    <div class="cel-title">${title}</div>
+    <div class="cel-sub">${esc(who)}${extra ? ` – ${extra}` : ''}</div></div>`;
   const close = () => { clearTimeout(el.t); el.classList.add('out'); setTimeout(() => el.remove(), 300); };
   el.addEventListener('click', close);
   document.body.appendChild(el);
-  el.t = setTimeout(close, 3600);
+  el.t = setTimeout(close, kind === 'champ' ? 7000 : 3600);
   try { navigator.vibrate?.([120, 60, 120, 60, 240]); } catch {}
 }
 function undoDart() {
@@ -478,7 +489,8 @@ function commit(next) {
   const wasLeg = legsWon(getMatch(next.id));
   saveMatch(next);
   const nowLeg = legsWon(next);
-  if (next.status === 'finished') toast('Match avgjord!');
+  if (next.status === 'finished' && next.tslot === 'F') celebrate('champ', next.teams[next.winner].name);
+  else if (next.status === 'finished') toast('Match avgjord!');
   else if (nowLeg.some((v, i) => v > wasLeg[i])) toast('Leg vunnet!');
 }
 function renderModal() {
@@ -492,6 +504,15 @@ function renderModal() {
       <input type="text" id="homename" placeholder="T.ex. Jespers hem" maxlength="40" autocomplete="off" data-enter="createhome" style="width:100%">
       <div class="row spread" style="margin-top:1rem"><button class="link" data-act="closemodal">Avbryt</button><button class="btn" data-act="createhome">Skapa hem</button></div></div></div>`;
     el.querySelector('#homename').focus();
+  } else if (mo?.type === 'bulloff') {
+    if (el.querySelector('.bulloff')) return;
+    const t = getTour(mo.tid);
+    const nm = (id) => esc(playerName(id, t?.players.find((p) => p.id === id)?.name));
+    el.innerHTML = `<div class="overlay" data-act="closemodal"><div class="dialog bulloff" role="dialog" aria-modal="true">
+      <h2>Bull-off 🎯</h2>
+      <p class="muted">En pil var mot bullen. Den som hamnar närmast börjar. Vem vann?</p>
+      <div class="bullbtns">${[mo.a, mo.b].map((id) => `<button class="btn big" data-act="bullwin" data-v="${id}">${nm(id)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:1rem"><button class="link" data-act="closemodal">Avbryt</button></div></div></div>`;
   } else if (mo?.type === 'replace') {
     if (el.querySelector('#repfrom') || el.querySelector('.dialog')) return;
     const m = getMatch(route().id);
@@ -552,8 +573,8 @@ function viewMatchDone(m) {
   return `<div class="winbanner"><h2>${practice ? `Klart, ${esc(winner.name)}!` : `${esc(winner.name)} vann!`}</h2><div>${practice ? `${m.mode} avklarat på ${totalDarts} pilar · snitt ${fmt1(sum[0].avg)}` : `${m.teams.map((t, i) => `${esc(t.name)} ${w[i]}`).join(' – ')} · ${modeLabel(m)}`}</div>
       <div class="small" style="opacity:.85;margin-top:.3rem">${fmtDate(m.finished_at || m.created_at)}</div></div>
     <div class="row" style="margin:1rem 0">
-      <button class="btn" data-act="rematch" data-id="${m.id}">Spela igen</button>
-      <button class="btn ghost" data-act="editplayers">✎ Byt spelare</button>
+      ${m.tid ? `<a class="btn" href="#/turnering/${m.tid}">← Till turneringen</a>` : `<button class="btn" data-act="rematch" data-id="${m.id}">Spela igen</button>
+      <button class="btn ghost" data-act="editplayers">✎ Byt spelare</button>`}
       <button class="btn ghost" data-act="undo">↶ Ångra sista pilen</button>
       <button class="btn ghost" data-act="delete" data-id="${m.id}">Ta bort match</button></div>
     <div class="card tablewrap"><table><thead><tr><th>Lag</th><th class="num">Legs</th><th class="num">Snitt</th><th class="num">Högsta</th><th class="num">180</th></tr></thead><tbody>
@@ -562,9 +583,177 @@ function viewMatchDone(m) {
     <h2 style="margin-top:1.5rem">Kast för kast</h2><div class="card stack">${legs}</div>`;
 }
 
+// ----- Turnering -----
+const stageName = (slot) => (slot?.startsWith('G') ? `Gruppspel, match ${slot.slice(1)}` : STAGES[slot] || '');
+const tName = (t, id) => esc(playerName(id, t.players.find((p) => p.id === id)?.name));
+
+function initTSetup() {
+  S.tsetup = {
+    name: 'Ci Mästerskap', players: [], out: 'straight',
+    groupMode: 301, semiMode: 301, semiLegs: 2, finalMode: 301, finalLegs: 2,
+    consolation: true, tfMode: 301, tfLegs: 1,
+  };
+}
+async function createTournament() {
+  const u = S.tsetup;
+  if (u.players.length < 4) return;
+  const players = u.players.map((id) => ({ id, name: playerName(id) }));
+  const t = {
+    id: uid(), name: u.name.trim() || 'Turnering', created_at: new Date().toISOString(),
+    ...(S.homes ? { home_id: S.home } : {}),
+    players,
+    schedule: makeSchedule(players.map((p) => p.id)),
+    settings: {
+      out: u.out,
+      group: { mode: u.groupMode, legsToWin: 1 },
+      semi: { mode: u.semiMode, legsToWin: u.semiLegs },
+      final: { mode: u.finalMode, legsToWin: u.finalLegs },
+      consolation: u.consolation ? { mode: u.tfMode, legsToWin: u.tfLegs } : null,
+    },
+  };
+  try { await store.saveTournament(t); } catch { toast('Kunde inte skapa turneringen'); return; }
+  S.tours = [t, ...(S.tours || [])];
+  S.tsetup = null;
+  location.hash = `#/turnering/${t.id}`;
+}
+function startTourSlot(tid, slot) {
+  const t = getTour(tid);
+  if (!t) return;
+  const existing = slotMatch(t, S.matches, slot);
+  if (existing) { location.hash = `#/match/${existing.id}`; return; }
+  if (slot.startsWith('G')) {
+    const g = t.schedule.find((x) => x.slot === slot);
+    S.modal = { type: 'bulloff', tid, slot, a: g.a, b: g.b };
+    render();
+    return;
+  }
+  const p = playoffs(t, S.matches).find((x) => x.slot === slot);
+  if (p?.players) startTourMatch(t, slot, p.players[0], p.players[1]);
+}
+function startTourMatch(t, slot, firstId, secondId) {
+  const existing = slotMatch(t, S.matches, slot);
+  if (existing) { location.hash = `#/match/${existing.id}`; return; }
+  const s = settingsFor(t, slot);
+  const P = (id) => ({ id, name: playerName(id, t.players.find((p) => p.id === id)?.name) });
+  const m = newMatch({ mode: s.mode, outRule: t.settings.out, legsToWin: s.legsToWin, teams: [firstId, secondId].map((id) => ({ name: P(id).name, players: [P(id)] })) });
+  m.tid = t.id;
+  m.tslot = slot;
+  if (S.homes) m.home_id = S.home;
+  saveMatch(m);
+  location.hash = `#/match/${m.id}`;
+}
+const fmtLegs = (n) => (n === 1 ? '1 leg' : `bäst av ${n * 2 - 1}`);
+function tourSummary(t) {
+  const s = t.settings;
+  return `Gruppspel ${s.group.mode} · Semifinal ${s.semi.mode} ${fmtLegs(s.semi.legsToWin)} · Final ${s.final.mode} ${fmtLegs(s.final.legsToWin)}${s.consolation ? ` · Tröstfinal ${s.consolation.mode} ${fmtLegs(s.consolation.legsToWin)}` : ''} · ${s.out === 'double' ? 'dubbel ut' : 'rak ut'}`;
+}
+
+function viewTours() {
+  if (S.tours === null) {
+    return `<h1>Turn<i>ering</i></h1><div class="card"><p><b>Turneringsläget behöver en ny tabell i databasen.</b></p>
+      <p class="muted">Kör filen <code>supabase/turnering.sql</code> en gång i Supabase → SQL Editor. Den lägger bara till en tabell, och befintliga spelare och matcher rörs inte.</p></div>`;
+  }
+  const list = S.tours.map((t) => {
+    const st = tourState(t, S.matches);
+    const pill = st.phase === 'finished' ? `<span class="pill win">🏆 ${tName(t, st.champion)}</span>` : `<span class="pill live">${st.phase === 'group' ? 'Gruppspel' : 'Slutspel'}</span>`;
+    return `<a class="mcard ${st.phase !== 'finished' ? 'live' : ''}" href="#/turnering/${t.id}"><div class="row spread"><span class="vs">${esc(t.name)}</span>${pill}</div>
+      <div class="small muted">${t.players.length} spelare · ${fmtDate(t.created_at)}</div></a>`;
+  }).join('');
+  return `<div class="row spread"><h1>Turn<i>ering</i></h1><a class="btn" href="#/turnering/ny">+ Ny turnering</a></div>
+    <p class="muted">Ett eget läge: alla möter alla i gruppspel, sedan semifinaler, tröstfinal och final. Turneringsmatcher räknas inte i den vanliga statistiken.</p>
+    <div class="stack">${list || '<div class="card empty">Inga turneringar än.</div>'}</div>`;
+}
+
+function viewTourNew() {
+  if (!S.tsetup) initTSetup();
+  const u = S.tsetup;
+  const seg = (k, cur, items) => `<div class="seg" role="group">${items.map(([v, l]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="tset" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const modes = [[301, '301'], [401, '401'], [501, '501']];
+  const bo = [[1, 'Ett leg'], [2, 'Bäst av 3'], [3, 'Bäst av 5']];
+  const n = u.players.length;
+  const matches = (n * (n - 1)) / 2;
+  return `<p><a class="link" href="#/turnering">← Turneringar</a></p><h1>Ny <i>turnering</i></h1>
+  <div class="card stack setupcard">
+    <div><label class="f">Namn</label><input type="text" id="tname" value="${esc(u.name)}" maxlength="60" style="width:100%" autocomplete="off"></div>
+    <div><label class="f">Deltagare <span class="muted" style="text-transform:none;letter-spacing:0">minst 4, tryck för att välja</span></label>
+      <div class="chips">${S.players.map((p) => `<button class="chip ${u.players.includes(p.id) ? 'on' : ''}" data-act="ttoggle" data-id="${p.id}">${u.players.includes(p.id) ? '✓ ' : ''}${esc(p.name)}</button>`).join('') || '<span class="muted">Lägg först till spelare under Spelare.</span>'}</div>
+      ${n ? `<p class="small muted" style="margin:.5rem 0 0">${n} spelare → ${matches} gruppmatcher, alla möter alla. Ingen spelar två matcher i rad.</p>` : ''}</div>
+    <div class="setrow"><label class="f">Avslut (hela turneringen)</label>${seg('out', u.out, [['straight', 'Rak ut'], ['double', 'Dubbel ut']])}</div>
+    <div class="setrow"><label class="f">Gruppspel – 1 leg, bull-off avgör vem som börjar</label>${seg('groupMode', u.groupMode, modes)}</div>
+    <div class="setrow"><label class="f">Semifinaler (1:a–4:a, 2:a–3:a)</label>${seg('semiMode', u.semiMode, modes)}${seg('semiLegs', u.semiLegs, bo)}</div>
+    <div class="setrow"><label class="f">Final</label>${seg('finalMode', u.finalMode, modes)}${seg('finalLegs', u.finalLegs, bo)}</div>
+    <div class="setrow"><label class="f">Tröstfinal (5:a–6:a)</label>${seg('consolation', u.consolation ? 1 : 0, [[1, 'Ja'], [0, 'Nej']])}
+      ${u.consolation ? seg('tfMode', u.tfMode, modes) + seg('tfLegs', u.tfLegs, bo) : ''}</div>
+    <p class="small muted" style="margin:0">I slutspelet börjar den som har högst 3-pilssnitt från gruppspelet, sedan varannan leg.</p>
+    <button class="btn big block" data-act="tcreate" ${n >= 4 ? '' : 'disabled'}>Skapa turnering →</button>
+  </div>`;
+}
+
+function viewTour(id) {
+  const t = getTour(id);
+  if (!t) return S.tours === null ? viewTours() : '<p class="empty">Hittar inte turneringen.</p><p class="empty"><a class="link" href="#/turnering">Till turneringar</a></p>';
+  const ms = S.matches;
+  const st = standings(t, ms);
+  const state = tourState(t, ms);
+  const po = playoffs(t, ms);
+  const nu = nextUp(t, ms);
+  const avgOf = Object.fromEntries(st.map((r) => [r.id, r.avg]));
+  const playedG = t.schedule.filter((g) => slotMatch(t, ms, g.slot)?.status === 'finished').length;
+  const active = ms.filter((m) => m.tid === t.id && m.status === 'active');
+  const nm = (pid) => tName(t, pid);
+  const score = (m) => (m ? legsWon(m).join('–') : '');
+
+  const head = state.phase === 'finished'
+    ? `<div class="winbanner champ"><div class="small" style="opacity:.85">${esc(t.name)}</div><h2>🏆 ${nm(state.champion)} är mästare!</h2></div>`
+    : `<h1>${esc(t.name)}</h1><p class="muted small">${state.phase === 'group' ? `Gruppspel · ${playedG} av ${t.schedule.length} matcher spelade` : 'Slutspel'} · ${tourSummary(t)}</p>`;
+
+  const next = nu ? `<div class="card nextup"><div class="small muted">Nästa match · ${esc(stageName(nu.slot))}</div>
+      <div class="nextvs">${nm(nu.players[0])} <b>–</b> ${nm(nu.players[1])}</div>
+      ${nu.group ? '<p class="small muted" style="margin:.2rem 0 .7rem">Bull-off avgör vem som börjar.</p>' : `<p class="small muted" style="margin:.2rem 0 .7rem">${nm(nu.players[0])} börjar – högst snitt i gruppspelet (${fmt1(avgOf[nu.players[0]])}).</p>`}
+      <button class="btn big block" data-act="tstart" data-tid="${t.id}" data-slot="${nu.slot}">${nu.group ? '🎯 Bull-off & starta' : 'Starta matchen'}</button></div>` : '';
+  const live = active.length ? `<div class="stack" style="margin-top:1rem">${active.map((m) => `<a class="mcard live" href="#/match/${m.id}"><div class="row spread"><span class="vs">${m.teams.map((x) => esc(x.name)).join(' <b>vs</b> ')}</span><span class="pill live">Pågår</span></div><div class="small muted">${esc(stageName(m.tslot))} · ${score(m)}</div></a>`).join('')}</div>` : '';
+
+  const cut = 4;
+  const table = `<div class="card tablewrap"><table class="standings"><thead><tr><th>#</th><th>Spelare</th><th class="num">M</th><th class="num">V</th><th class="num">F</th><th class="num">P</th><th class="num">+/−</th><th class="num">Snitt</th></tr></thead><tbody>
+    ${st.map((r, i) => `<tr class="${i === cut - 1 ? 'cut' : ''} ${i >= cut ? 'out' : ''}"><td>${i + 1}</td><td><b>${esc(playerName(r.id, r.name))}</b></td><td class="num">${r.played}</td><td class="num">${r.won}</td><td class="num">${r.lost}</td><td class="num"><b>${r.pts}</b></td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td><td class="num">${fmt1(r.avg)}</td></tr>`).join('')}
+    </tbody></table><p class="small muted" style="margin:.5rem 0 0">Topp 4 till semifinal${t.settings.consolation && t.players.length >= 6 ? ', 5:a och 6:a möts i tröstfinal' : ''}. Lika poäng: inbördes möte, sedan +/− (motståndarens rest när du vinner, din egen rest när du förlorar), sedan snitt.</p></div>`;
+
+  const bracket = `<div class="bracket">${po.map((p) => {
+    const m = p.match;
+    const ids = m ? m.teams.map((x) => x.players[0].id) : p.players;
+    const w = winnerId(m);
+    const line = (pid, label, i) => `<div class="bp ${w && pid === w ? 'won' : ''}"><span>${pid ? nm(pid) : `<i class="muted">${label}</i>`}</span><b>${m ? legsWon(m)[i] : ''}</b></div>`;
+    const action = m
+      ? `<a class="btn ghost sm" href="#/match/${m.id}">${m.status === 'active' ? 'Pågår – öppna' : 'Visa match'}</a>`
+      : p.players && state.phase !== 'group' ? `<button class="btn sm" data-act="tstart" data-tid="${t.id}" data-slot="${p.slot}">Starta</button>` : '';
+    return `<div class="card bcard ${p.slot === 'F' ? 'final' : ''}"><div class="small muted">${esc(p.name)} · ${settingsFor(t, p.slot).mode} ${fmtLegs(settingsFor(t, p.slot).legsToWin)}</div>
+      ${line(ids?.[0], p.labels[0], 0)}${line(ids?.[1], p.labels[1], 1)}
+      ${!m && p.players ? `<div class="small muted">Börjar: ${nm(p.players[0])} (högst snitt)</div>` : ''}
+      <div style="margin-top:.4rem">${action}</div></div>`;
+  }).join('')}</div>`;
+
+  const sched = `<div class="card"><table class="sched"><tbody>${t.schedule.map((g) => {
+    const m = slotMatch(t, ms, g.slot);
+    let res;
+    if (m?.status === 'finished') {
+      const w = winnerId(m), l = m.teams[1 - m.winner].players[0].id;
+      const left = legInfo(m, m.legs[m.legs.length - 1]).rem[1 - m.winner];
+      res = `<a class="link" href="#/match/${m.id}"><b>${nm(w)}</b> vann (+${left})</a>`;
+    } else if (m) res = `<a class="btn ghost sm" href="#/match/${m.id}">Pågår</a>`;
+    else res = `<button class="btn ghost sm" data-act="tstart" data-tid="${t.id}" data-slot="${g.slot}">Starta</button>`;
+    return `<tr class="${m?.status === 'finished' ? 'done' : ''}"><td class="muted">${g.slot.slice(1)}</td><td>${nm(g.a)} – ${nm(g.b)}</td><td class="num">${res}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+
+  return `<p><a class="link" href="#/turnering">← Turneringar</a></p>${head}${next}${live}
+    <h2 style="margin-top:1.4rem">Tabell</h2>${table}
+    <h2 style="margin-top:1.4rem">Slutspel</h2>${state.phase === 'group' ? '<p class="small muted">Fylls i när gruppspelet är klart.</p>' : ''}${bracket}
+    <h2 style="margin-top:1.4rem">Gruppspel</h2>${sched}
+    <p style="margin-top:2rem"><button class="btn ghost sm" data-act="tdelete" data-tid="${t.id}">Ta bort turneringen</button></p>`;
+}
+
 // ----- Historik -----
 function viewHistory() {
-  const list = S.matches;
+  const list = NM();
   const pid = S.histPlayer || '';
   const shown = pid ? list.filter((m) => m.teams.some((t) => t.players.some((p) => p.id === pid))) : list;
   return `<div class="row spread"><h1>Hist<i>orik</i></h1>
@@ -584,7 +773,7 @@ function modeChips(cur) {
   return `<div class="chips">${[null, 101, 301, 501].map((n) => `<button class="chip ${cur === n ? 'on' : ''}" data-act="modefilter" data-v="${n ?? ''}">${n ?? 'Alla'}</button>`).join('')}</div>`;
 }
 function viewPlayers() {
-  const rows = S.players.map((p) => ({ p, s: playerStats(p.id, S.matches, S.modeFilter) }));
+  const rows = S.players.map((p) => ({ p, s: playerStats(p.id, NM(), S.modeFilter) }));
   rows.sort(SORTS[S.sort][1]);
   const th = (k, label, num = true) => `<th class="sortable ${num ? 'num' : ''} ${S.sort === k ? 'sorted' : ''}" data-act="sort" data-v="${k}">${label}${S.sort === k ? ' ▾' : ''}</th>`;
   return `<h1>Spel<i>are</i></h1>
@@ -688,8 +877,8 @@ function heatmapCard(s) {
 function viewPlayer(id) {
   const p = S.players.find((x) => x.id === id);
   if (!p) return '<p class="empty">Hittar inte spelaren.</p>';
-  const s = playerStats(id, S.matches, S.modeFilter);
-  const mine = S.matches.filter((m) => m.teams.some((t) => t.players.some((q) => q.id === id)) && (!S.modeFilter || m.mode === S.modeFilter)).slice(0, 8);
+  const s = playerStats(id, NM(), S.modeFilter);
+  const mine = NM().filter((m) => m.teams.some((t) => t.players.some((q) => q.id === id)) && (!S.modeFilter || m.mode === S.modeFilter)).slice(0, 8);
   const h2h = Object.values(s.h2h).sort((a, b) => b.w + b.l - (a.w + a.l));
   const stat = (v, l) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`;
   return `<p><a class="link" href="#/spelare">← Alla spelare</a></p>
@@ -734,7 +923,8 @@ document.addEventListener('click', async (e) => {
     case 'abort': case 'delete':
       if (confirm(a === 'abort' ? 'Avbryta och ta bort den här matchen?' : 'Ta bort matchen och dess statistik för alla?')) {
         const id = el.dataset.id;
-        try { await store.deleteMatch(id); S.matches = S.matches.filter((m) => m.id !== id); location.hash = '#/'; }
+        const tid = getMatch(id)?.tid;
+        try { await store.deleteMatch(id); S.matches = S.matches.filter((m) => m.id !== id); location.hash = tid ? `#/turnering/${tid}` : '#/'; }
         catch { toast('Kunde inte ta bort matchen'); }
       }
       return;
@@ -745,6 +935,19 @@ document.addEventListener('click', async (e) => {
       const rot = (arr) => [...arr.slice(1), arr[0]];
       initSetup({ mode: m.mode, outRule: m.outRule, legsToWin: m.legsToWin, format: solo ? 'solo' : 'teams', solo: solo ? rot(ids.flat()) : [], teams: solo ? [] : rot(ids), adding: '', random: false });
       location.hash = '#/ny'; return;
+    }
+    case 'ttoggle': { const a2 = S.tsetup.players, i = a2.indexOf(el.dataset.id); i >= 0 ? a2.splice(i, 1) : a2.push(el.dataset.id); break; }
+    case 'tset': { const k = el.dataset.k; S.tsetup[k] = k === 'out' ? v : k === 'consolation' ? v === '1' : +v; break; }
+    case 'tcreate': await createTournament(); return;
+    case 'tstart': startTourSlot(el.dataset.tid, el.dataset.slot); return;
+    case 'bullwin': { const mo = S.modal; S.modal = null; startTourMatch(getTour(mo.tid), mo.slot, v, v === mo.a ? mo.b : mo.a); return; }
+    case 'tdelete': {
+      const t = getTour(el.dataset.tid);
+      if (t && confirm(`Ta bort turneringen "${t.name}" och alla dess matcher? Det går inte att ångra.`)) {
+        try { await store.deleteTournament(t.id); S.tours = S.tours.filter((x) => x.id !== t.id); S.matches = S.matches.filter((m) => m.tid !== t.id); location.hash = '#/turnering'; }
+        catch { toast('Kunde inte ta bort turneringen'); }
+      }
+      return;
     }
     case 'editplayers': S.modal = { type: 'replace' }; break;
     case 'doreplace': doReplace(); return;
@@ -781,6 +984,7 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'newname' && S.setup) S.setup.adding = e.target.value;
+  if (e.target.id === 'tname' && S.tsetup) S.tsetup.name = e.target.value;
 });
 document.addEventListener('keydown', (e) => {
   if (e.target.dataset?.enter === 'addplayer' && e.key === 'Enter') { addPlayerFromInput(); return; }

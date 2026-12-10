@@ -63,6 +63,24 @@ const remote = {
   async deleteMatch(id) {
     await rest(`matches?id=eq.${id}`, { method: 'DELETE' });
   },
+  /** Turneringar, eller null om tabellen inte finns än (då visas en instruktion i appen). */
+  async tournaments(home) {
+    try {
+      const rows = await rest(`tournaments?select=data&order=created_at.desc${inHome(home)}`);
+      return rows.map((r) => r.data);
+    } catch { return null; }
+  },
+  async saveTournament(t) {
+    await rest('tournaments?on_conflict=id', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates',
+      body: { id: t.id, name: t.name, created_at: t.created_at, data: t, ...(t.home_id ? { home_id: t.home_id } : {}) },
+    });
+  },
+  async deleteTournament(id) {
+    await rest(`matches?data->>tid=eq.${id}`, { method: 'DELETE' });
+    await rest(`tournaments?id=eq.${id}`, { method: 'DELETE' });
+  },
 };
 
 // ---------- localStorage ----------
@@ -113,6 +131,22 @@ const local = {
   async deleteMatch(id) {
     const d = read();
     d.matches = d.matches.filter((x) => x.id !== id);
+    write(d);
+  },
+  async tournaments(home) {
+    return (read().tournaments || []).filter((t) => mine(t, home)).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  },
+  async saveTournament(t) {
+    const d = read();
+    d.tournaments = d.tournaments || [];
+    const i = d.tournaments.findIndex((x) => x.id === t.id);
+    i >= 0 ? (d.tournaments[i] = t) : d.tournaments.push(t);
+    write(d);
+  },
+  async deleteTournament(id) {
+    const d = read();
+    d.tournaments = (d.tournaments || []).filter((x) => x.id !== id);
+    d.matches = d.matches.filter((m) => m.tid !== id);
     write(d);
   },
 };

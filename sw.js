@@ -1,6 +1,6 @@
 // Cachar appskalet så att appen startar direkt och även utan nät. Data hämtas alltid från nätet.
-const CACHE = 'ci-darts-v15';
-const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/game.js', 'js/stats.js', 'js/store.js', 'js/config.js', 'icons/icon.svg', 'assets/moller.jpg', 'manifest.webmanifest'];
+const CACHE = 'ci-darts-v16';
+const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/game.js', 'js/stats.js', 'js/store.js', 'js/tournament.js', 'js/config.js', 'icons/icon.svg', 'assets/moller.jpg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
