@@ -23,6 +23,19 @@ export function makeSchedule(ids, tries = 300, rnd = Math.random) {
     return [min, -rests.filter((r) => r === min).length, -(rests.length ? Math.max(...rests) : 0)];
   };
   const better = (x, y) => { for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] > y[k]; return false; };
+  // Få matcher (t.ex. 4 spelare = 6 matcher): pröva alla ordningar och ta den med minst väntan i rad.
+  // (Med 4 spelare går det inte att helt undvika två matcher i rad – minst två gånger blir det så.)
+  if (all.length <= 8) {
+    let best = null, bestScore = null;
+    const perm = (rest, seq) => {
+      if (!rest.length) { const sc = score(seq); if (!best || better(sc, bestScore)) { best = seq.slice(); bestScore = sc; } return; }
+      rest.forEach((pair, i) => {
+        seq.push(pair); perm(rest.filter((_, k) => k !== i), seq); seq.pop();
+      });
+    };
+    perm(all, []);
+    if (best) return best.map(([a, b], i) => ({ slot: 'G' + (i + 1), a, b }));
+  }
   // Bygg ordningen steg för steg: välj alltid ett par vars spelare vilat längst (med lite slump),
   // och undvik att någon spelar två matcher i rad. Behåll det bästa av flera försök.
   let best = null, bestScore = null;
@@ -57,12 +70,12 @@ export const winnerId = (m) => (m && m.status === 'finished' ? m.teams[m.winner]
 export const loserId = (m) => (m && m.status === 'finished' ? m.teams[1 - m.winner].players[0].id : null);
 
 /**
- * Tabell för gruppspelet. Vinst = 1 poäng.
- * Lika poäng avgörs av: inbördes möte (om exakt två är lika), poängdiff, 3-pilssnitt.
+ * Tabell för gruppspelet. Vunnen match = 1 poäng.
+ * Lika poäng avgörs av: inbördes möte (om exakt två är lika), 3-pilssnitt, legskillnad, poängdiff.
  * Poängdiff per leg: vinnaren får + det förloraren hade kvar, förloraren får − samma.
  */
 export function standings(t, matches) {
-  const rows = new Map(t.players.map((p) => [p.id, { id: p.id, name: p.name, played: 0, won: 0, lost: 0, pts: 0, diff: 0, points: 0, darts: 0, avg: 0 }]));
+  const rows = new Map(t.players.map((p) => [p.id, { id: p.id, name: p.name, played: 0, won: 0, lost: 0, pts: 0, legsWon: 0, legsLost: 0, diff: 0, points: 0, darts: 0, avg: 0 }]));
   const h2h = {};
   for (const g of t.schedule) {
     const m = slotMatch(t, matches, g.slot);
@@ -77,6 +90,8 @@ export function standings(t, matches) {
       const left = legInfo(m, leg).rem[1 - leg.winner];
       rows.get(ids[leg.winner]).diff += left;
       rows.get(ids[1 - leg.winner]).diff -= left;
+      rows.get(ids[leg.winner]).legsWon++;
+      rows.get(ids[1 - leg.winner]).legsLost++;
       for (const turn of leg.turns) {
         const r = rows.get(turn.p);
         if (r) { r.points += effective(turn); r.darts += turn.d; }
@@ -96,7 +111,7 @@ export function standings(t, matches) {
         if (h2h[`${a.id}>${b.id}`]) return -1;
         if (h2h[`${b.id}>${a.id}`]) return 1;
       }
-      return b.diff - a.diff || b.avg - a.avg;
+      return b.avg - a.avg || (b.legsWon - b.legsLost) - (a.legsWon - a.legsLost) || b.diff - a.diff;
     });
     out.push(...grp);
     i = j;

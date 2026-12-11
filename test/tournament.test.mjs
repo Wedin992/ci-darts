@@ -107,3 +107,53 @@ const t4 = { ...t, id: 'T4', players: P.slice(0, 4), schedule: makeSchedule(P.sl
 assert.equal(t4.schedule.length, 6);
 assert.equal(playoffs(t4, []).some((p) => p.slot === 'TF'), false);
 console.log('turnering OK');
+
+// ---- 4 spelare, gruppspel 501 bäst av 3, tie-break på snitt
+{
+  const P4 = P.slice(0, 4);   // kevin, per, fredrik, jesper
+  const s4 = makeSchedule(P4.map((p) => p.id));
+  assert.equal(s4.length, 6);
+  let backToBack = 0;
+  for (let i = 1; i < s4.length; i++) {
+    const prev = [s4[i - 1].a, s4[i - 1].b];
+    if (prev.includes(s4[i].a) || prev.includes(s4[i].b)) backToBack++;
+    if (i >= 2) {
+      const pp = [s4[i - 2].a, s4[i - 2].b];
+      for (const p of [s4[i].a, s4[i].b]) assert.ok(!(prev.includes(p) && pp.includes(p)), 'ingen spelar tre matcher i rad');
+    }
+  }
+  assert.ok(backToBack <= 2, `4 spelare: högst två gånger två matcher i rad (var ${backToBack})`);
+  const t4b = { id: 'T4B', name: 'Fyra', players: P4, schedule: s4,
+    settings: { out: 'straight', group: { mode: 501, legsToWin: 2 }, semi: { mode: 501, legsToWin: 2 }, final: { mode: 501, legsToWin: 2 }, consolation: null } };
+  // Kevin vinner allt; per, fredrik, jesper slår varandra i en cirkel → tre lika på 1 poäng, snittet avgör
+  const beats = { 'per-fredrik': 'per', 'fredrik-jesper': 'fredrik', 'jesper-per': 'jesper' };
+  const ms4 = [];
+  let n4 = 0;
+  for (const g of s4) {
+    const key = [g.a, g.b];
+    const w = key.includes('kevin') ? 'kevin' : beats[`${g.a}-${g.b}`] || beats[`${g.b}-${g.a}`];
+    // förloraren lämnar mer kvar ju "sämre" de är – ger olika snitt
+    const leftBy = { per: 100, fredrik: 200, jesper: 300, kevin: 50 };
+    const loser = g.a === w ? g.b : g.a;
+    let m = newMatch({ mode: 501, outRule: 'straight', legsToWin: 2, teams: [g.a, g.b].map((id) => ({ name: byId[id].name, players: [byId[id]] })) });
+    m.tid = t4b.id; m.tslot = g.slot; m.created_at = new Date(Date.UTC(2026, 11, 11, 10, 0, n4++)).toISOString();
+    while (m.status === 'active') {
+      const info = legInfo(m); const who = info.next.player.id; const rem = info.rem[info.next.team];
+      if (who === w) m = rem <= 60 ? applyTurn(m, 'checkout', rem, 1, ['S20']) : applyTurn(m, 'ok', 60, 3, ['T20', 'Miss', 'Miss']);
+      else m = applyTurn(m, 'ok', Math.max(0, Math.min(60, rem - leftBy[loser])), 3, ['Miss', 'Miss', 'Miss']);
+    }
+    ms4.push(m);
+  }
+  assert.ok(ms4.every((m) => m.legs.length === 2), 'bäst av 3: varje match 2–0');
+  const st4 = standings(t4b, ms4);
+  assert.equal(st4[0].id, 'kevin');
+  assert.equal(st4[0].legsWon, 6); assert.equal(st4[0].legsLost, 0);
+  assert.ok(st4.slice(1).every((r) => r.pts === 1), 'tre lika på 1 poäng');
+  assert.ok(st4[1].avg >= st4[2].avg && st4[2].avg >= st4[3].avg, 'lika poäng: högst snitt först');
+  const po4 = playoffs(t4b, ms4);
+  assert.deepEqual(po4.map((p) => p.slot), ['SF1', 'SF2', 'F'], 'ingen tröstfinal med 4');
+  assert.deepEqual([...po4[0].players].sort(), [st4[0].id, st4[3].id].sort(), '1:an mot 4:an');
+  assert.deepEqual([...po4[1].players].sort(), [st4[1].id, st4[2].id].sort(), '2:an mot 3:an');
+  assert.equal(settingsFor(t4b, 'G1').legsToWin, 2);
+  console.log('4 spelare, bäst av 3 i 501 OK');
+}

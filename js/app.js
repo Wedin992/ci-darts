@@ -7,7 +7,7 @@ import { playerStats, matchSummary, matchHits } from './stats.js';
 import { makeSchedule, standings, playoffs, tourState, nextUp, slotMatch, settingsFor, winnerId, STAGES } from './tournament.js';
 
 // Versionsnummer som visas längst ner på startsidan (håll i takt med CACHE i sw.js).
-const VERSION = '16';
+const VERSION = '17';
 
 // ---------- hjälpare ----------
 const $ = (s) => document.querySelector(s);
@@ -590,8 +590,8 @@ const tName = (t, id) => esc(playerName(id, t.players.find((p) => p.id === id)?.
 function initTSetup() {
   S.tsetup = {
     name: 'Ci Mästerskap', players: [], out: 'straight',
-    groupMode: 301, semiMode: 301, semiLegs: 2, finalMode: 301, finalLegs: 2,
-    consolation: true, tfMode: 301, tfLegs: 1,
+    groupMode: 501, groupLegs: 2, semiMode: 501, semiLegs: 2, finalMode: 501, finalLegs: 2,
+    consolation: true, tfMode: 501, tfLegs: 1,
   };
 }
 async function createTournament() {
@@ -605,10 +605,10 @@ async function createTournament() {
     schedule: makeSchedule(players.map((p) => p.id)),
     settings: {
       out: u.out,
-      group: { mode: u.groupMode, legsToWin: 1 },
+      group: { mode: u.groupMode, legsToWin: u.groupLegs },
       semi: { mode: u.semiMode, legsToWin: u.semiLegs },
       final: { mode: u.finalMode, legsToWin: u.finalLegs },
-      consolation: u.consolation ? { mode: u.tfMode, legsToWin: u.tfLegs } : null,
+      consolation: u.consolation && players.length >= 6 ? { mode: u.tfMode, legsToWin: u.tfLegs } : null,
     },
   };
   try { await store.saveTournament(t); } catch { toast('Kunde inte skapa turneringen'); return; }
@@ -645,7 +645,7 @@ function startTourMatch(t, slot, firstId, secondId) {
 const fmtLegs = (n) => (n === 1 ? '1 leg' : `bäst av ${n * 2 - 1}`);
 function tourSummary(t) {
   const s = t.settings;
-  return `Gruppspel ${s.group.mode} · Semifinal ${s.semi.mode} ${fmtLegs(s.semi.legsToWin)} · Final ${s.final.mode} ${fmtLegs(s.final.legsToWin)}${s.consolation ? ` · Tröstfinal ${s.consolation.mode} ${fmtLegs(s.consolation.legsToWin)}` : ''} · ${s.out === 'double' ? 'dubbel ut' : 'rak ut'}`;
+  return `Gruppspel ${s.group.mode} ${fmtLegs(s.group.legsToWin)} · Semifinal ${s.semi.mode} ${fmtLegs(s.semi.legsToWin)} · Final ${s.final.mode} ${fmtLegs(s.final.legsToWin)}${s.consolation ? ` · Tröstfinal ${s.consolation.mode} ${fmtLegs(s.consolation.legsToWin)}` : ''} · ${s.out === 'double' ? 'dubbel ut' : 'rak ut'}`;
 }
 
 function viewTours() {
@@ -677,13 +677,13 @@ function viewTourNew() {
     <div><label class="f">Namn</label><input type="text" id="tname" value="${esc(u.name)}" maxlength="60" style="width:100%" autocomplete="off"></div>
     <div><label class="f">Deltagare <span class="muted" style="text-transform:none;letter-spacing:0">minst 4, tryck för att välja</span></label>
       <div class="chips">${S.players.map((p) => `<button class="chip ${u.players.includes(p.id) ? 'on' : ''}" data-act="ttoggle" data-id="${p.id}">${u.players.includes(p.id) ? '✓ ' : ''}${esc(p.name)}</button>`).join('') || '<span class="muted">Lägg först till spelare under Spelare.</span>'}</div>
-      ${n ? `<p class="small muted" style="margin:.5rem 0 0">${n} spelare → ${matches} gruppmatcher, alla möter alla. Ingen spelar två matcher i rad.</p>` : ''}</div>
+      ${n ? `<p class="small muted" style="margin:.5rem 0 0">${n} spelare → ${matches} gruppmatcher, alla möter alla. ${n <= 4 ? 'Med 4 spelare blir det ibland två matcher i rad – det går inte att undvika.' : 'Ingen spelar två matcher i rad.'}</p>` : ''}</div>
     <div class="setrow"><label class="f">Avslut (hela turneringen)</label>${seg('out', u.out, [['straight', 'Rak ut'], ['double', 'Dubbel ut']])}</div>
-    <div class="setrow"><label class="f">Gruppspel – 1 leg, bull-off avgör vem som börjar</label>${seg('groupMode', u.groupMode, modes)}</div>
+    <div class="setrow"><label class="f">Gruppspel – alla möter alla, bull-off avgör vem som börjar</label>${seg('groupMode', u.groupMode, modes)}${seg('groupLegs', u.groupLegs, bo)}</div>
     <div class="setrow"><label class="f">Semifinaler (1:a–4:a, 2:a–3:a)</label>${seg('semiMode', u.semiMode, modes)}${seg('semiLegs', u.semiLegs, bo)}</div>
     <div class="setrow"><label class="f">Final</label>${seg('finalMode', u.finalMode, modes)}${seg('finalLegs', u.finalLegs, bo)}</div>
-    <div class="setrow"><label class="f">Tröstfinal (5:a–6:a)</label>${seg('consolation', u.consolation ? 1 : 0, [[1, 'Ja'], [0, 'Nej']])}
-      ${u.consolation ? seg('tfMode', u.tfMode, modes) + seg('tfLegs', u.tfLegs, bo) : ''}</div>
+    ${n >= 6 ? `<div class="setrow"><label class="f">Tröstfinal (5:a–6:a)</label>${seg('consolation', u.consolation ? 1 : 0, [[1, 'Ja'], [0, 'Nej']])}
+      ${u.consolation ? seg('tfMode', u.tfMode, modes) + seg('tfLegs', u.tfLegs, bo) : ''}</div>` : ''}
     <p class="small muted" style="margin:0">I slutspelet börjar den som har högst 3-pilssnitt från gruppspelet, sedan varannan leg.</p>
     <button class="btn big block" data-act="tcreate" ${n >= 4 ? '' : 'disabled'}>Skapa turnering →</button>
   </div>`;
@@ -714,9 +714,9 @@ function viewTour(id) {
   const live = active.length ? `<div class="stack" style="margin-top:1rem">${active.map((m) => `<a class="mcard live" href="#/match/${m.id}"><div class="row spread"><span class="vs">${m.teams.map((x) => esc(x.name)).join(' <b>vs</b> ')}</span><span class="pill live">Pågår</span></div><div class="small muted">${esc(stageName(m.tslot))} · ${score(m)}</div></a>`).join('')}</div>` : '';
 
   const cut = 4;
-  const table = `<div class="card tablewrap"><table class="standings"><thead><tr><th>#</th><th>Spelare</th><th class="num">M</th><th class="num">V</th><th class="num">F</th><th class="num">P</th><th class="num">+/−</th><th class="num">Snitt</th></tr></thead><tbody>
-    ${st.map((r, i) => `<tr class="${i === cut - 1 ? 'cut' : ''} ${i >= cut ? 'out' : ''}"><td>${i + 1}</td><td><b>${esc(playerName(r.id, r.name))}</b></td><td class="num">${r.played}</td><td class="num">${r.won}</td><td class="num">${r.lost}</td><td class="num"><b>${r.pts}</b></td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td><td class="num">${fmt1(r.avg)}</td></tr>`).join('')}
-    </tbody></table><p class="small muted" style="margin:.5rem 0 0">Topp 4 till semifinal${t.settings.consolation && t.players.length >= 6 ? ', 5:a och 6:a möts i tröstfinal' : ''}. Lika poäng: inbördes möte, sedan +/− (motståndarens rest när du vinner, din egen rest när du förlorar), sedan snitt.</p></div>`;
+  const table = `<div class="card tablewrap"><table class="standings"><thead><tr><th>#</th><th>Spelare</th><th class="num">M</th><th class="num">V</th><th class="num">P</th><th class="num">Legs</th><th class="num">Snitt</th><th class="num">+/−</th></tr></thead><tbody>
+    ${st.map((r, i) => `<tr class="${i === cut - 1 ? 'cut' : ''} ${i >= cut ? 'out' : ''}"><td>${i + 1}</td><td><b>${esc(playerName(r.id, r.name))}</b></td><td class="num">${r.played}</td><td class="num">${r.won}</td><td class="num"><b>${r.pts}</b></td><td class="num">${r.legsWon}–${r.legsLost}</td><td class="num">${fmt1(r.avg)}</td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td></tr>`).join('')}
+    </tbody></table><p class="small muted" style="margin:.5rem 0 0">Topp 4 till semifinal${t.settings.consolation && t.players.length >= 6 ? ', 5:a och 6:a möts i tröstfinal' : ''}. Lika poäng avgörs av: inbördes möte (om två är lika), 3-pilssnitt, legskillnad, sedan +/− (motståndarens rest när du vinner ett leg, din egen när du förlorar).</p></div>`;
 
   const bracket = `<div class="bracket">${po.map((p) => {
     const m = p.match;
@@ -738,7 +738,7 @@ function viewTour(id) {
     if (m?.status === 'finished') {
       const w = winnerId(m), l = m.teams[1 - m.winner].players[0].id;
       const left = legInfo(m, m.legs[m.legs.length - 1]).rem[1 - m.winner];
-      res = `<a class="link" href="#/match/${m.id}"><b>${nm(w)}</b> vann (+${left})</a>`;
+      res = `<a class="link" href="#/match/${m.id}"><b>${nm(w)}</b> vann ${m.legsToWin > 1 ? legsWon(m)[m.winner] + '–' + legsWon(m)[1 - m.winner] : `(+${left})`}</a>`;
     } else if (m) res = `<a class="btn ghost sm" href="#/match/${m.id}">Pågår</a>`;
     else res = `<button class="btn ghost sm" data-act="tstart" data-tid="${t.id}" data-slot="${g.slot}">Starta</button>`;
     return `<tr class="${m?.status === 'finished' ? 'done' : ''}"><td class="muted">${g.slot.slice(1)}</td><td>${nm(g.a)} – ${nm(g.b)}</td><td class="num">${res}</td></tr>`;
