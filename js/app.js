@@ -7,7 +7,7 @@ import { playerStats, matchSummary, matchHits } from './stats.js';
 import { makeSchedule, standings, playoffs, tourState, nextUp, slotMatch, settingsFor, winnerId, hasSemis, STAGES } from './tournament.js';
 
 // Versionsnummer som visas längst ner på startsidan (håll i takt med CACHE i sw.js).
-const VERSION = '19';
+const VERSION = '20';
 
 // ---------- hjälpare ----------
 const $ = (s) => document.querySelector(s);
@@ -597,6 +597,8 @@ function initTSetup() {
 }
 async function createTournament() {
   const u = S.tsetup;
+  const nameEl = document.getElementById('tname');
+  if (nameEl) u.name = nameEl.value; // läs fältet direkt – mobiltangentbord skickar inte alltid input-händelser
   if (u.players.length < minPlayers(u)) return;
   const players = u.players.map((id) => ({ id, name: playerName(id) }));
   const t = {
