@@ -123,25 +123,25 @@ export function groupDone(t, matches) {
   return t.schedule.every((g) => slotMatch(t, matches, g.slot)?.status === 'finished');
 }
 
-/** Ordna ett par så att den med högst snitt i gruppspelet börjar. */
-function byAvg(ids, avg) {
-  return [...ids].sort((a, b) => (avg[b] ?? 0) - (avg[a] ?? 0));
+/** Ordna ett par så att den som slutade högst i gruppspelets tabell börjar. */
+function byRank(ids, rank) {
+  return [...ids].sort((a, b) => (rank[a] ?? 99) - (rank[b] ?? 99));
 }
 
 /**
  * Slutspelet. Topp 4: SF1 = 1:a–4:a, SF2 = 2:a–3:a, Final = vinnarna.
  * Tröstfinal = 5:a–6:a (om minst 6 spelare och tröstfinal är vald).
- * players = [startar, andra] eller null om det inte är bestämt än.
+ * players = [startar, andra] eller null om det inte är bestämt än. Högst placerad i tabellen börjar.
  */
 export function playoffs(t, matches) {
   const done = groupDone(t, matches);
   const st = standings(t, matches);
-  const avg = Object.fromEntries(st.map((r) => [r.id, r.avg]));
+  const rank = Object.fromEntries(st.map((r, i) => [r.id, i]));
   const seed = (n) => (done ? st[n - 1]?.id : null);
   const out = [];
   const add = (slot, ids, labels) => out.push({
     slot, name: STAGES[slot], labels,
-    players: ids.every(Boolean) ? byAvg(ids, avg) : null,
+    players: ids.every(Boolean) ? byRank(ids, rank) : null,
     match: slotMatch(t, matches, slot),
   });
   add('SF1', [seed(1), seed(4)], ['Etta', 'Fyra']);

@@ -81,9 +81,9 @@ assert.deepEqual([...sf1.players].sort(), [ids[0], ids[3]].sort());
 assert.deepEqual([...sf2.players].sort(), [ids[1], ids[2]].sort());
 const tf = po.find((p) => p.slot === 'TF');
 assert.deepEqual([...tf.players].sort(), [ids[4], ids[5]].sort());
-// den med högst gruppsnitt börjar
-const avg = Object.fromEntries(st.map((r) => [r.id, r.avg]));
-for (const p of [sf1, sf2, tf]) assert.ok(avg[p.players[0]] >= avg[p.players[1]], `${p.slot}: högst snitt börjar`);
+// den som ligger högst i tabellen börjar
+const rank = Object.fromEntries(st.map((r, i) => [r.id, i]));
+for (const p of [sf1, sf2, tf]) assert.ok(rank[p.players[0]] < rank[p.players[1]], `${p.slot}: högst placerad börjar`);
 assert.equal(po.find((p) => p.slot === 'F').players, null, 'finalen är inte bestämd än');
 assert.equal(tourState(t, matches).phase, 'playoff');
 assert.equal(nextUp(t, matches).slot, 'SF1');
@@ -97,7 +97,7 @@ assert.equal(nextUp(t, matches).slot, 'TF');
 matches.push(playMatch('TF', tf.players[0], tf.players[1], tf.players[1]));
 const fin = playoffs(t, matches).find((p) => p.slot === 'F');
 assert.deepEqual([...fin.players].sort(), ['fredrik', 'kevin']);
-assert.equal(fin.players[0], avg.kevin >= avg.fredrik ? 'kevin' : 'fredrik');
+assert.equal(fin.players[0], rank.kevin < rank.fredrik ? 'kevin' : 'fredrik');
 matches.push(playMatch('F', fin.players[0], fin.players[1], 'fredrik', { legsToWin: 2 }));
 assert.deepEqual(tourState(t, matches), { phase: 'finished', champion: 'fredrik' });
 assert.equal(nextUp(t, matches), null);

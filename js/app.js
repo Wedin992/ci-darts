@@ -7,7 +7,7 @@ import { playerStats, matchSummary, matchHits } from './stats.js';
 import { makeSchedule, standings, playoffs, tourState, nextUp, slotMatch, settingsFor, winnerId, STAGES } from './tournament.js';
 
 // Versionsnummer som visas längst ner på startsidan (håll i takt med CACHE i sw.js).
-const VERSION = '17';
+const VERSION = '18';
 
 // ---------- hjälpare ----------
 const $ = (s) => document.querySelector(s);
@@ -684,7 +684,7 @@ function viewTourNew() {
     <div class="setrow"><label class="f">Final</label>${seg('finalMode', u.finalMode, modes)}${seg('finalLegs', u.finalLegs, bo)}</div>
     ${n >= 6 ? `<div class="setrow"><label class="f">Tröstfinal (5:a–6:a)</label>${seg('consolation', u.consolation ? 1 : 0, [[1, 'Ja'], [0, 'Nej']])}
       ${u.consolation ? seg('tfMode', u.tfMode, modes) + seg('tfLegs', u.tfLegs, bo) : ''}</div>` : ''}
-    <p class="small muted" style="margin:0">I slutspelet börjar den som har högst 3-pilssnitt från gruppspelet, sedan varannan leg.</p>
+    <p class="small muted" style="margin:0">Tabellen räknas på vinster; vid lika avgör inbördes möte och sedan 3-pilssnitt. I slutspelet börjar den som slutade högst i tabellen, sedan varannan leg.</p>
     <button class="btn big block" data-act="tcreate" ${n >= 4 ? '' : 'disabled'}>Skapa turnering →</button>
   </div>`;
 }
@@ -709,7 +709,7 @@ function viewTour(id) {
 
   const next = nu ? `<div class="card nextup"><div class="small muted">Nästa match · ${esc(stageName(nu.slot))}</div>
       <div class="nextvs">${nm(nu.players[0])} <b>–</b> ${nm(nu.players[1])}</div>
-      ${nu.group ? '<p class="small muted" style="margin:.2rem 0 .7rem">Bull-off avgör vem som börjar.</p>' : `<p class="small muted" style="margin:.2rem 0 .7rem">${nm(nu.players[0])} börjar – högst snitt i gruppspelet (${fmt1(avgOf[nu.players[0]])}).</p>`}
+      ${nu.group ? '<p class="small muted" style="margin:.2rem 0 .7rem">Bull-off avgör vem som börjar.</p>' : `<p class="small muted" style="margin:.2rem 0 .7rem">${nm(nu.players[0])} börjar – högst placerad i gruppspelet.</p>`}
       <button class="btn big block" data-act="tstart" data-tid="${t.id}" data-slot="${nu.slot}">${nu.group ? '🎯 Bull-off & starta' : 'Starta matchen'}</button></div>` : '';
   const live = active.length ? `<div class="stack" style="margin-top:1rem">${active.map((m) => `<a class="mcard live" href="#/match/${m.id}"><div class="row spread"><span class="vs">${m.teams.map((x) => esc(x.name)).join(' <b>vs</b> ')}</span><span class="pill live">Pågår</span></div><div class="small muted">${esc(stageName(m.tslot))} · ${score(m)}</div></a>`).join('')}</div>` : '';
 
@@ -728,7 +728,7 @@ function viewTour(id) {
       : p.players && state.phase !== 'group' ? `<button class="btn sm" data-act="tstart" data-tid="${t.id}" data-slot="${p.slot}">Starta</button>` : '';
     return `<div class="card bcard ${p.slot === 'F' ? 'final' : ''}"><div class="small muted">${esc(p.name)} · ${settingsFor(t, p.slot).mode} ${fmtLegs(settingsFor(t, p.slot).legsToWin)}</div>
       ${line(ids?.[0], p.labels[0], 0)}${line(ids?.[1], p.labels[1], 1)}
-      ${!m && p.players ? `<div class="small muted">Börjar: ${nm(p.players[0])} (högst snitt)</div>` : ''}
+      ${!m && p.players ? `<div class="small muted">Börjar: ${nm(p.players[0])} (högst i tabellen)</div>` : ''}
       <div style="margin-top:.4rem">${action}</div></div>`;
   }).join('')}</div>`;
 
