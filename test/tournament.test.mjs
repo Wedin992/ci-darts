@@ -157,3 +157,27 @@ console.log('turnering OK');
   assert.equal(settingsFor(t4b, 'G1').legsToWin, 2);
   console.log('4 spelare, bäst av 3 i 501 OK');
 }
+
+// ---- Final direkt mellan 1:an och 2:an (inga semifinaler), 301 dubbel ut
+{
+  const ids4 = ['kevin', 'per', 'fredrik', 'jesper'];
+  const s = makeSchedule(ids4);
+  const tf = { id: 'TF1', name: 'Direktfinal', players: ids4.map((id) => byId[id]), schedule: s,
+    settings: { out: 'double', group: { mode: 301, legsToWin: 1 }, semi: null, final: { mode: 301, legsToWin: 2 }, consolation: null } };
+  const rankOrder = ['jesper', 'per', 'kevin', 'fredrik']; // jesper vinner allt, per näst mest …
+  const ms = s.map((g, i) => {
+    const w = rankOrder.indexOf(g.a) < rankOrder.indexOf(g.b) ? g.a : g.b;
+    const m = newMatch({ mode: 301, outRule: 'double', legsToWin: 1, teams: [g.a, g.b].map((id) => ({ name: byId[id].name, players: [byId[id]] })) });
+    m.tid = tf.id; m.tslot = g.slot; m.created_at = new Date(Date.UTC(2026, 11, 12, 9, 0, i)).toISOString();
+    m.status = 'finished'; m.winner = m.teams.findIndex((x) => x.players[0].id === w);
+    m.legs = [{ start: 0, starter: 0, turns: [], winner: m.winner }];
+    return m;
+  });
+  assert.equal(nextUp(tf, ms.slice(0, 5)).slot, s[5].slot);
+  const po = playoffs(tf, ms);
+  assert.deepEqual(po.map((p) => p.slot), ['F'], 'bara final');
+  assert.deepEqual(po[0].players, ['jesper', 'per'], '1:an mot 2:an, 1:an börjar');
+  assert.equal(nextUp(tf, ms).slot, 'F');
+  assert.deepEqual(settingsFor(tf, 'F'), { mode: 301, legsToWin: 2 });
+  console.log('final direkt 1:a–2:a OK');
+}

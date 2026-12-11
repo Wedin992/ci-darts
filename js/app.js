@@ -4,10 +4,10 @@ import {
   checkoutRoutes, currentLeg, effective, uid, specialVisit, replacePlayer, dartFromLabel,
 } from './game.js';
 import { playerStats, matchSummary, matchHits } from './stats.js';
-import { makeSchedule, standings, playoffs, tourState, nextUp, slotMatch, settingsFor, winnerId, STAGES } from './tournament.js';
+import { makeSchedule, standings, playoffs, tourState, nextUp, slotMatch, settingsFor, winnerId, hasSemis, STAGES } from './tournament.js';
 
 // Versionsnummer som visas längst ner på startsidan (håll i takt med CACHE i sw.js).
-const VERSION = '18';
+const VERSION = '19';
 
 // ---------- hjälpare ----------
 const $ = (s) => document.querySelector(s);
@@ -587,16 +587,17 @@ function viewMatchDone(m) {
 const stageName = (slot) => (slot?.startsWith('G') ? `Gruppspel, match ${slot.slice(1)}` : STAGES[slot] || '');
 const tName = (t, id) => esc(playerName(id, t.players.find((p) => p.id === id)?.name));
 
+const minPlayers = (u) => (u.playoff === 'semi' ? 4 : 3);
 function initTSetup() {
   S.tsetup = {
-    name: 'Ci Mästerskap', players: [], out: 'straight',
+    name: 'Ci Mästerskap', players: [], out: 'straight', playoff: 'semi',
     groupMode: 501, groupLegs: 2, semiMode: 501, semiLegs: 2, finalMode: 501, finalLegs: 2,
     consolation: true, tfMode: 501, tfLegs: 1,
   };
 }
 async function createTournament() {
   const u = S.tsetup;
-  if (u.players.length < 4) return;
+  if (u.players.length < minPlayers(u)) return;
   const players = u.players.map((id) => ({ id, name: playerName(id) }));
   const t = {
     id: uid(), name: u.name.trim() || 'Turnering', created_at: new Date().toISOString(),
@@ -606,9 +607,9 @@ async function createTournament() {
     settings: {
       out: u.out,
       group: { mode: u.groupMode, legsToWin: u.groupLegs },
-      semi: { mode: u.semiMode, legsToWin: u.semiLegs },
+      semi: u.playoff === 'semi' ? { mode: u.semiMode, legsToWin: u.semiLegs } : null,
       final: { mode: u.finalMode, legsToWin: u.finalLegs },
-      consolation: u.consolation && players.length >= 6 ? { mode: u.tfMode, legsToWin: u.tfLegs } : null,
+      consolation: u.playoff === 'semi' && u.consolation && players.length >= 6 ? { mode: u.tfMode, legsToWin: u.tfLegs } : null,
     },
   };
   try { await store.saveTournament(t); } catch { toast('Kunde inte skapa turneringen'); return; }
@@ -645,7 +646,7 @@ function startTourMatch(t, slot, firstId, secondId) {
 const fmtLegs = (n) => (n === 1 ? '1 leg' : `bäst av ${n * 2 - 1}`);
 function tourSummary(t) {
   const s = t.settings;
-  return `Gruppspel ${s.group.mode} ${fmtLegs(s.group.legsToWin)} · Semifinal ${s.semi.mode} ${fmtLegs(s.semi.legsToWin)} · Final ${s.final.mode} ${fmtLegs(s.final.legsToWin)}${s.consolation ? ` · Tröstfinal ${s.consolation.mode} ${fmtLegs(s.consolation.legsToWin)}` : ''} · ${s.out === 'double' ? 'dubbel ut' : 'rak ut'}`;
+  return `Gruppspel ${s.group.mode} ${fmtLegs(s.group.legsToWin)}${s.semi ? ` · Semifinal ${s.semi.mode} ${fmtLegs(s.semi.legsToWin)}` : ''} · Final${s.semi ? '' : ' (1:a–2:a)'} ${s.final.mode} ${fmtLegs(s.final.legsToWin)}${s.consolation ? ` · Tröstfinal ${s.consolation.mode} ${fmtLegs(s.consolation.legsToWin)}` : ''} · ${s.out === 'double' ? 'dubbel ut' : 'rak ut'}`;
 }
 
 function viewTours() {
@@ -660,7 +661,7 @@ function viewTours() {
       <div class="small muted">${t.players.length} spelare · ${fmtDate(t.created_at)}</div></a>`;
   }).join('');
   return `<div class="row spread"><h1>Turn<i>ering</i></h1><a class="btn" href="#/turnering/ny">+ Ny turnering</a></div>
-    <p class="muted">Ett eget läge: alla möter alla i gruppspel, sedan semifinaler, tröstfinal och final. Turneringsmatcher räknas inte i den vanliga statistiken.</p>
+    <p class="muted">Ett eget läge: alla möter alla i gruppspel, sedan semifinaler och final – eller final direkt mellan 1:an och 2:an. Turneringsmatcher räknas inte i den vanliga statistiken.</p>
     <div class="stack">${list || '<div class="card empty">Inga turneringar än.</div>'}</div>`;
 }
 
@@ -675,17 +676,18 @@ function viewTourNew() {
   return `<p><a class="link" href="#/turnering">← Turneringar</a></p><h1>Ny <i>turnering</i></h1>
   <div class="card stack setupcard">
     <div><label class="f">Namn</label><input type="text" id="tname" value="${esc(u.name)}" maxlength="60" style="width:100%" autocomplete="off"></div>
-    <div><label class="f">Deltagare <span class="muted" style="text-transform:none;letter-spacing:0">minst 4, tryck för att välja</span></label>
+    <div><label class="f">Deltagare <span class="muted" style="text-transform:none;letter-spacing:0">minst ${minPlayers(u)}, tryck för att välja</span></label>
       <div class="chips">${S.players.map((p) => `<button class="chip ${u.players.includes(p.id) ? 'on' : ''}" data-act="ttoggle" data-id="${p.id}">${u.players.includes(p.id) ? '✓ ' : ''}${esc(p.name)}</button>`).join('') || '<span class="muted">Lägg först till spelare under Spelare.</span>'}</div>
-      ${n ? `<p class="small muted" style="margin:.5rem 0 0">${n} spelare → ${matches} gruppmatcher, alla möter alla. ${n <= 4 ? 'Med 4 spelare blir det ibland två matcher i rad – det går inte att undvika.' : 'Ingen spelar två matcher i rad.'}</p>` : ''}</div>
+      ${n ? `<p class="small muted" style="margin:.5rem 0 0">${n} spelare → ${matches} gruppmatcher, alla möter alla. ${n <= 4 ? `Med ${n} spelare blir det ibland två matcher i rad – det går inte att undvika.` : 'Ingen spelar två matcher i rad.'}</p>` : ''}</div>
     <div class="setrow"><label class="f">Avslut (hela turneringen)</label>${seg('out', u.out, [['straight', 'Rak ut'], ['double', 'Dubbel ut']])}</div>
     <div class="setrow"><label class="f">Gruppspel – alla möter alla, bull-off avgör vem som börjar</label>${seg('groupMode', u.groupMode, modes)}${seg('groupLegs', u.groupLegs, bo)}</div>
-    <div class="setrow"><label class="f">Semifinaler (1:a–4:a, 2:a–3:a)</label>${seg('semiMode', u.semiMode, modes)}${seg('semiLegs', u.semiLegs, bo)}</div>
-    <div class="setrow"><label class="f">Final</label>${seg('finalMode', u.finalMode, modes)}${seg('finalLegs', u.finalLegs, bo)}</div>
-    ${n >= 6 ? `<div class="setrow"><label class="f">Tröstfinal (5:a–6:a)</label>${seg('consolation', u.consolation ? 1 : 0, [[1, 'Ja'], [0, 'Nej']])}
+    <div class="setrow"><label class="f">Slutspel</label>${seg('playoff', u.playoff, [['semi', 'Semifinaler (topp 4)'], ['final', 'Final direkt (1:a–2:a)']])}</div>
+    ${u.playoff === 'semi' ? `<div class="setrow"><label class="f">Semifinaler (1:a–4:a, 2:a–3:a)</label>${seg('semiMode', u.semiMode, modes)}${seg('semiLegs', u.semiLegs, bo)}</div>` : ''}
+    <div class="setrow"><label class="f">Final${u.playoff === 'semi' ? '' : ' – 1:an mot 2:an'}</label>${seg('finalMode', u.finalMode, modes)}${seg('finalLegs', u.finalLegs, bo)}</div>
+    ${n >= 6 && u.playoff === 'semi' ? `<div class="setrow"><label class="f">Tröstfinal (5:a–6:a)</label>${seg('consolation', u.consolation ? 1 : 0, [[1, 'Ja'], [0, 'Nej']])}
       ${u.consolation ? seg('tfMode', u.tfMode, modes) + seg('tfLegs', u.tfLegs, bo) : ''}</div>` : ''}
     <p class="small muted" style="margin:0">Tabellen räknas på vinster; vid lika avgör inbördes möte och sedan 3-pilssnitt. I slutspelet börjar den som slutade högst i tabellen, sedan varannan leg.</p>
-    <button class="btn big block" data-act="tcreate" ${n >= 4 ? '' : 'disabled'}>Skapa turnering →</button>
+    <button class="btn big block" data-act="tcreate" ${n >= minPlayers(u) ? '' : 'disabled'}>Skapa turnering →</button>
   </div>`;
 }
 
@@ -713,10 +715,10 @@ function viewTour(id) {
       <button class="btn big block" data-act="tstart" data-tid="${t.id}" data-slot="${nu.slot}">${nu.group ? '🎯 Bull-off & starta' : 'Starta matchen'}</button></div>` : '';
   const live = active.length ? `<div class="stack" style="margin-top:1rem">${active.map((m) => `<a class="mcard live" href="#/match/${m.id}"><div class="row spread"><span class="vs">${m.teams.map((x) => esc(x.name)).join(' <b>vs</b> ')}</span><span class="pill live">Pågår</span></div><div class="small muted">${esc(stageName(m.tslot))} · ${score(m)}</div></a>`).join('')}</div>` : '';
 
-  const cut = 4;
+  const cut = hasSemis(t) ? 4 : 2;
   const table = `<div class="card tablewrap"><table class="standings"><thead><tr><th>#</th><th>Spelare</th><th class="num">M</th><th class="num">V</th><th class="num">P</th><th class="num">Legs</th><th class="num">Snitt</th><th class="num">+/−</th></tr></thead><tbody>
     ${st.map((r, i) => `<tr class="${i === cut - 1 ? 'cut' : ''} ${i >= cut ? 'out' : ''}"><td>${i + 1}</td><td><b>${esc(playerName(r.id, r.name))}</b></td><td class="num">${r.played}</td><td class="num">${r.won}</td><td class="num"><b>${r.pts}</b></td><td class="num">${r.legsWon}–${r.legsLost}</td><td class="num">${fmt1(r.avg)}</td><td class="num">${r.diff > 0 ? '+' : ''}${r.diff}</td></tr>`).join('')}
-    </tbody></table><p class="small muted" style="margin:.5rem 0 0">Topp 4 till semifinal${t.settings.consolation && t.players.length >= 6 ? ', 5:a och 6:a möts i tröstfinal' : ''}. Lika poäng avgörs av: inbördes möte (om två är lika), 3-pilssnitt, legskillnad, sedan +/− (motståndarens rest när du vinner ett leg, din egen när du förlorar).</p></div>`;
+    </tbody></table><p class="small muted" style="margin:.5rem 0 0">${hasSemis(t) ? 'Topp 4 till semifinal' : '1:an och 2:an möts i final'}${t.settings.consolation && t.players.length >= 6 ? ', 5:a och 6:a möts i tröstfinal' : ''}. Lika poäng avgörs av: inbördes möte (om två är lika), 3-pilssnitt, legskillnad, sedan +/− (motståndarens rest när du vinner ett leg, din egen när du förlorar).</p></div>`;
 
   const bracket = `<div class="bracket">${po.map((p) => {
     const m = p.match;
@@ -937,7 +939,7 @@ document.addEventListener('click', async (e) => {
       location.hash = '#/ny'; return;
     }
     case 'ttoggle': { const a2 = S.tsetup.players, i = a2.indexOf(el.dataset.id); i >= 0 ? a2.splice(i, 1) : a2.push(el.dataset.id); break; }
-    case 'tset': { const k = el.dataset.k; S.tsetup[k] = k === 'out' ? v : k === 'consolation' ? v === '1' : +v; break; }
+    case 'tset': { const k = el.dataset.k; S.tsetup[k] = k === 'out' || k === 'playoff' ? v : k === 'consolation' ? v === '1' : +v; break; }
     case 'tcreate': await createTournament(); return;
     case 'tstart': startTourSlot(el.dataset.tid, el.dataset.slot); return;
     case 'bullwin': { const mo = S.modal; S.modal = null; startTourMatch(getTour(mo.tid), mo.slot, v, v === mo.a ? mo.b : mo.a); return; }

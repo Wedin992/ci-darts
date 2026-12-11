@@ -128,6 +128,9 @@ function byRank(ids, rank) {
   return [...ids].sort((a, b) => (rank[a] ?? 99) - (rank[b] ?? 99));
 }
 
+/** Har turneringen semifinaler? (settings.semi = null betyder final direkt mellan 1:an och 2:an.) */
+export const hasSemis = (t) => Boolean(t.settings.semi);
+
 /**
  * Slutspelet. Topp 4: SF1 = 1:a–4:a, SF2 = 2:a–3:a, Final = vinnarna.
  * Tröstfinal = 5:a–6:a (om minst 6 spelare och tröstfinal är vald).
@@ -144,6 +147,11 @@ export function playoffs(t, matches) {
     players: ids.every(Boolean) ? byRank(ids, rank) : null,
     match: slotMatch(t, matches, slot),
   });
+  // Utan semifinaler: final direkt mellan 1:an och 2:an.
+  if (!hasSemis(t)) {
+    add('F', [seed(1), seed(2)], ['Etta', 'Tvåa']);
+    return out;
+  }
   add('SF1', [seed(1), seed(4)], ['Etta', 'Fyra']);
   add('SF2', [seed(2), seed(3)], ['Tvåa', 'Trea']);
   if (t.settings.consolation && t.players.length >= 6) add('TF', [seed(5), seed(6)], ['Femma', 'Sexa']);
